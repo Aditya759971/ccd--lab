@@ -1,14 +1,21 @@
-// app.test.js
-const request = require('supertest');
-const app = require('./app');
+// test/test.js
+const http = require('http');
 
-describe('GET /items', () => {
-  test('should return items array', async () => {
-    const res = await request(app).get('/items');
-    expect(res.statusCode).toEqual(200);
-    expect(Array.isArray(res.body)).toBe(true);
-    expect(res.body.length).toBeGreaterThan(0);
-    expect(res.body[0]).toHaveProperty('id');
-    expect(res.body[0]).toHaveProperty('name');
-  });
+const options = { hostname: 'localhost', port: process.env.TEST_PORT || 80, path: '/', method: 'GET' };
+
+const req = http.request(options, res => {
+  if (res.statusCode === 200) {
+    console.log('Test: OK');
+    process.exit(0);
+  } else {
+    console.error('Test: Failed, status', res.statusCode);
+    process.exit(1);
+  }
 });
+
+req.on('error', err => {
+  console.error('Test: Error', err.message);
+  process.exit(1);
+});
+
+req.end();

@@ -1,35 +1,16 @@
 // app.js
-
 const express = require('express');
-
 const app = express();
-
-const port = process.env.PORT || 3000;
-
-
+const port = 80;
 
 app.get('/', (req, res) => {
-
-  res.send('Hello from CI/CD Lab App!');
-
+  res.send('Hello from CI/CD sample app!');
 });
 
-
-
-app.get('/items', (req, res) => {
-
-  res.json([{ id: 1, name: 'apple' }]);
-
+app.get('/health', (req, res) => {
+  res.json({status: 'ok'});
 });
 
-
-
-module.exports = app; // exported for tests
-
-
-
-if (require.main === module) {
-
-  app.listen(port, () => console.log(`App running at http://localhost:${port}`));
-
-}
+app.listen(port, () => {
+  console.log(`App listening on port ${port}`);
+});

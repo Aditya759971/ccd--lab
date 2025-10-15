@@ -2,61 +2,49 @@ pipeline {
   agent any
 
   environment {
-    AWS_REGION = 'ap-south-1'                         // change if needed
-    AWS_ACCOUNT_ID = '021518180211'               // replace with your AWS account id
-    ECR_REPO = "${AWS_ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com/cicd-lab-repo"
-    IMAGE_TAG = "${env.BUILD_NUMBER}-${env.GIT_COMMIT}"
-    ECS_CLUSTER = 'my-flask-cluster'                     
-    ECS_SERVICE = 'myflask-task-service-9gsjvjwk'                   
+    IMAGE_NAME = "simple-app"
+    CONTAINER_NAME = "simple_app_container"
+    HOST_PORT = "9090"
+    CONTAINER_PORT = "80"
   }
 
   stages {
     stage('Checkout') {
       steps {
-        checkout scm
+        git url: 'git@github.com:yourusername/simple-app.git', credentialsId: 'github-ssh'
       }
     }
 
-    stage('Install & Test') {
+    stage('Test (in Node container)') {
       steps {
-        // Use a node docker container to run npm install and tests (no Node install required on Jenkins)
-        sh 'docker run --rm -v $PWD:/work -w /work node:18-alpine sh -c "npm ci && npm test"'
+        // Run tests inside official node image, mounting workspace
+        sh """
+          docker run --rm -v "\$WORKSPACE":/workspace -w /workspace node:18-alpine sh -c 'npm install && npm run test'
+        """
       }
     }
 
     stage('Build Docker Image') {
       steps {
-        sh "docker build -t ${ECR_REPO}:${IMAGE_TAG} ."
-      }
-    }
-
-    stage('Login to ECR & Push Image') {
-      steps {
-        // aws credentials stored in Jenkins as a username/password credential with id 'aws-creds'
-        withCredentials([usernamePassword(credentialsId: 'aws-creds', usernameVariable: 'AWS_ACCESS_KEY_ID', passwordVariable: 'AWS_SECRET_ACCESS_KEY')]) {
-          sh """
-            mkdir -p ~/.aws
-            aws configure set aws_access_key_id $AWS_ACCESS_KEY_ID
-            aws configure set aws_secret_access_key $AWS_SECRET_ACCESS_KEY
-            aws configure set default.region ${AWS_REGION}
-
-            aws ecr get-login-password --region ${AWS_REGION} | docker login --username AWS --password-stdin ${AWS_ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com
-
-            docker push ${ECR_REPO}:${IMAGE_TAG}
-          """
+        script {
+          // tag with build number for traceability
+          def img = docker.build("${IMAGE_NAME}:build-${env.BUILD_NUMBER}")
         }
       }
     }
 
-    stage('Deploy to ECS (force new deployment)') {
+    stage('Deploy') {
       steps {
-        withCredentials([usernamePassword(credentialsId: 'aws-creds', usernameVariable: 'AWS_ACCESS_KEY_ID', passwordVariable: 'AWS_SECRET_ACCESS_KEY')]) {
+        script {
+          // stop & remove existing container if present
           sh """
-            aws configure set aws_access_key_id $AWS_ACCESS_KEY_ID
-            aws configure set aws_secret_access_key $AWS_SECRET_ACCESS_KEY
-            aws configure set default.region ${AWS_REGION}
-
-            aws ecs update-service --cluster ${ECS_CLUSTER} --service ${ECS_SERVICE} --force-new-deployment --region ${AWS_REGION}
+            if [ \$(docker ps -q -f name=${CONTAINER_NAME}) ]; then
+              docker stop ${CONTAINER_NAME} || true
+            fi
+            if [ \$(docker ps -aq -f name=${CONTAINER_NAME}) ]; then
+              docker rm ${CONTAINER_NAME} || true
+            fi
+            docker run -d --name ${CONTAINER_NAME} -p ${HOST_PORT}:${CONTAINER_PORT} ${IMAGE_NAME}:build-${env.BUILD_NUMBER}
           """
         }
       }
@@ -64,9 +52,11 @@ pipeline {
   }
 
   post {
-    always {
-      echo "Cleaning up workspace..."
-      sh 'docker image prune -f || true'
+    success {
+      echo "Pipeline succeeded. App should be at http://<EC2-IP>:\${HOST_PORT}"
+    }
+    failure {
+      echo "Pipeline failed."
     }
   }
 }
